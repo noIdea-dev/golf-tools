@@ -399,6 +399,7 @@
           <option value="vegas">Vegas</option>
           <option value="wolf">Wolf</option>
           <option value="bingoBangoBongo">Bingo Bango Bongo</option>
+          <option value="soloTwoBall">Solo 2-Ball Scramble</option>
         </select>
       </div>
       <div class="team-play-group" id="teamPlayGroup" style="display:none">
@@ -628,6 +629,7 @@ function onGameModeChange() {
     document.getElementById('settings_' + id).style.display = (id === gm) ? '' : 'none';
   });
 
+  renderPlayers();  // Solo 2-Ball shows one player only
   renderTable();
 }
 
@@ -702,7 +704,10 @@ function removePlayer(id) {
 }
 
 function renderPlayers() {
-  document.getElementById('playerList').innerHTML = players.map((p, i) => `
+  const solo = getGameMode() === 'soloTwoBall';
+  const addBtn = document.querySelector('[onclick^="addPlayer"]');
+  if (addBtn) addBtn.style.display = solo ? 'none' : '';
+  document.getElementById('playerList').innerHTML = (solo ? players.slice(0, 1) : players).map((p, i) => `
     <div class="player-row">
       <div class="player-dot" style="background:${PLAYER_COLORS[i % PLAYER_COLORS.length]}"></div>
       <input class="player-name-input" type="text" placeholder="Player name"
@@ -1016,6 +1021,31 @@ function renderTable() {
   h += '<td></td><td></td><td></td>';
   h += '</tr>';
 
+  // ── Solo 2-Ball Scramble: one golfer, tap the ball played on every shot ────
+  if (gm === 'soloTwoBall') {
+    const shots = soloShots(players[0]);
+    const count = (s, c) => s.split(c).length - 1;
+    const row = (label, cell, total) => {
+      let r = `<tr><td class="label-col">${label}</td>`;
+      for (let i = 0; i < 18; i++) r += `<td${i === 8 ? ' class="divider"' : ''}>${cell(shots[i], i)}</td>`;
+      [shots.slice(0, 9), shots.slice(9), shots].forEach(part => {
+        r += `<td class="sub-total-cell">${total ? total(part.join('')) || '' : ''}</td>`;
+      });
+      return r + '</tr>';
+    };
+    const tap = (i, c, text) => `<button type="button" class="btn" style="padding:6px 9px;min-width:34px" onclick="soloTap(${i},'${c}')">${text}</button>`;
+    h += row('Score', s => s.length || '', all => all.length);
+    h += row('Ball 1', (s, i) => tap(i, '1', count(s, '1')), all => count(all, '1'));
+    h += row('Ball 2', (s, i) => tap(i, '2', count(s, '2')), all => count(all, '2'));
+    h += row('Penalty', (s, i) => tap(i, 'P', count(s, 'P')), all => count(all, 'P'));
+    h += row('Undo', (s, i) => tap(i, 'U', '&#9003;'));
+    h += '</tbody></table>';
+    const all = shots.join('');
+    document.getElementById('tableWrapper').innerHTML = h +
+      `<p><strong>Ball 1 - ${count(all, '1')}<br>Ball 2 - ${count(all, '2')}</strong></p>`;
+    return;
+  }
+
   // ── Wolf row (before player score rows) ──────────────────────────────────
   if (gm === 'wolf') {
     h += '<tr class="wolf-row">';
@@ -1245,6 +1275,25 @@ function refreshBBBTotals() {
   });
 }
 
+// ─── Solo 2-Ball Scramble ─────────────────────────────────────────────────────
+
+function soloShots(p) { return p.shots || (p.shots = Array(18).fill('')); }
+
+function soloTap(i, c) {
+  const shots = soloShots(players[0]);
+  if (c === 'U') shots[i] = shots[i].slice(0, -1);
+  else if (shots[i].length < 15) shots[i] += c;
+  const wrap = document.getElementById('tableWrapper'), x = wrap.scrollLeft;
+  renderTable();
+  wrap.scrollLeft = x;
+}
+
+// Who gets exported. Solo: the first player, scored from the taps.
+function exportRoster() {
+  if (getGameMode() !== 'soloTwoBall') return players;
+  return players.slice(0, 1).map(p => ({ ...p, scores: soloShots(p).map(s => s.length || '') }));
+}
+
 // ─── Scramble team score helper ───────────────────────────────────────────────
 
 function setTeamScore(team, holeIdx, value) {
@@ -1269,7 +1318,7 @@ function buildCSV() {
   csv += `PAR,,${curPar.join(',')}\n`;
   csv += `HCP,,${curHcp.join(',')}\n`;
   csv += `\n`;
-  players.forEach(p => {
+  exportRoster().forEach(p => {
     const scores = p.scores.map(s => s === '' ? 0 : s).join(',');
     csv += `${p.name || 'Player'},${p.hcp || 0},${scores}\n`;
   });
@@ -1277,6 +1326,7 @@ function buildCSV() {
 }
 
 function exportMD() {
+  const roster = exportRoster();
   const gameType   = document.getElementById('gameMode').value;
   const courseName = getCourseName();
   const tee        = document.getElementById('tee').value || 'Unknown';
@@ -1292,23 +1342,23 @@ function exportMD() {
   md += `## Players\n\n`;
   md += `| Player | Handicap${isTeamPlay ? ' | Team' : ''} |\n`;
   md += `|--------|----------${isTeamPlay ? '|------' : ''}|\n`;
-  players.forEach(p => {
+  roster.forEach(p => {
     const teamCol = isTeamPlay ? ` | Team ${p.team + 1}` : '';
     md += `| ${p.name || 'Unknown'} | ${p.hcp !== '' ? p.hcp : '-'}${teamCol} |\n`;
   });
   md += '\n';
 
   md += `## Scorecard\n\n`;
-  const playerHeaders = players.map(p => `${p.name || 'Player'} (${p.hcp})`).join(' | ');
+  const playerHeaders = roster.map(p => `${p.name || 'Player'} (${p.hcp})`).join(' | ');
   md += `| Hole | Par | HCP | ${playerHeaders} |\n`;
-  md += `|------|-----|-----|${players.map(() => '---').join('|')}|\n`;
+  md += `|------|-----|-----|${roster.map(() => '---').join('|')}|\n`;
 
   for (let i = 0; i < 18; i++) {
-    const scores = players.map(p => p.scores[i] !== '' ? p.scores[i] : '-').join(' | ');
+    const scores = roster.map(p => p.scores[i] !== '' ? p.scores[i] : '-').join(' | ');
     md += `| ${i + 1} | ${curPar[i]} | ${curHcp[i]} | ${scores} |\n`;
     if (i === 8) {
       const f9par    = sumScores(curPar.slice(0, 9));
-      const f9scores = players.map(p => {
+      const f9scores = roster.map(p => {
         const f = sumScores(p.scores.slice(0, 9));
         return p.scores.slice(0, 9).some(s => s !== '') ? `**${f}**` : '-';
       }).join(' | ');
@@ -1317,11 +1367,11 @@ function exportMD() {
   }
   const b9par     = sumScores(curPar.slice(9));
   const totpar    = sumScores(curPar);
-  const b9scores  = players.map(p => {
+  const b9scores  = roster.map(p => {
     const b = sumScores(p.scores.slice(9));
     return p.scores.slice(9).some(s => s !== '') ? `**${b}**` : '-';
   }).join(' | ');
-  const totscores = players.map(p => {
+  const totscores = roster.map(p => {
     const t = sumScores(p.scores);
     return p.scores.some(s => s !== '') ? `**${t}**` : '-';
   }).join(' | ');
@@ -1342,6 +1392,11 @@ function exportMD() {
       }
       md += `| Team ${team + 1} | ${names} | ${f9} | ${b9} | **${f9 + b9}** |\n`;
     });
+  }
+
+  if (gameType === 'soloTwoBall' && players.length) {
+    const all = soloShots(players[0]).join('');
+    md += `\n**Ball 1 - ${all.split('1').length - 1}**  \n**Ball 2 - ${all.split('2').length - 1}**\n`;
   }
 
   md += `\n---\n\n`;
@@ -1460,7 +1515,7 @@ function exportForEzyGolferPro() {
 
   const gameSettings = getGameSettings(gm);
 
-  const exportPlayers = players.map(p => ({
+  const exportPlayers = exportRoster().map(p => ({
     name:           p.name || 'Player',
     handicapIndex:  p.hcp !== '' ? +p.hcp : 0,
     teamNumber:     isTeamMode ? (p.team === 0 ? 1 : 2) : 0,
@@ -1482,7 +1537,9 @@ function exportForEzyGolferPro() {
       id:            null,
       date:          roundDate,
       players:       exportPlayers,
-      holeMetadata:  []
+      holeMetadata:  gm === 'soloTwoBall'
+        ? soloShots(players[0]).map(s => s ? JSON.stringify({ shots: s }) : null)
+        : []
     }]
   };
 
